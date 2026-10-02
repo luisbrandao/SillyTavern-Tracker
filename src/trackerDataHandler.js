@@ -47,11 +47,47 @@ export function saveTracker(tracker, backendObj, mesId, useUpdatedExtraFieldsAsS
 	const originalTracker = getTracker(chat[mesId].tracker, backendObj, FIELD_INCLUDE_OPTIONS.ALL, true, OUTPUT_FORMATS.JSON);
 	const updatedTracker = updateTracker(originalTracker, tracker, backendObj, true, OUTPUT_FORMATS.JSON, useUpdatedExtraFieldsAsSource);
 	chat[mesId].tracker = updatedTracker;
+	stampManualTracker(chat[mesId]);
 
 	saveChatDebounced();
 	TrackerPreviewManager.updatePreview(mesId);
 
 	return updatedTracker;
+}
+
+/**
+ * Replaces a message's tracker with a raw, user-edited document (the Raw tab of the tracker interface).
+ * Unlike saveTracker() there is no merge with the previous value: what was typed is what is stored,
+ * after schema normalization via getTracker() with includeUnmatchedFields, so unknown keys survive
+ * under `_extraFields` and type mismatches are preserved rather than dropped. Removed fields stay
+ * removed (reset to the schema default) instead of being restored from the old tracker.
+ * @param {Object} tracker - The parsed tracker object.
+ * @param {Object} backendObj - The tracker definition.
+ * @param {number} mesId - The message index.
+ * @returns {Object} The stored (normalized) tracker.
+ */
+export function saveTrackerRaw(tracker, backendObj, mesId) {
+	if (!Number.isInteger(mesId) || mesId < 0 || !chat[mesId]) {
+		warn("saveTrackerRaw skipped due to invalid message reference", { mesId });
+		return tracker;
+	}
+	const normalized = getTracker(tracker, backendObj, FIELD_INCLUDE_OPTIONS.ALL, true, OUTPUT_FORMATS.JSON);
+	chat[mesId].tracker = normalized;
+	stampManualTracker(chat[mesId]);
+	saveChatDebounced();
+	TrackerPreviewManager.updatePreview(mesId);
+	return normalized;
+}
+
+/**
+ * A tracker the user saved by hand describes the swipe/text currently on screen: record that swipe and
+ * clear the edit flag so the lazy stale check (ensureFreshTracker in tracker.js) does not regenerate
+ * over the manual edit on the next send.
+ * @param {Object} mes - The chat message.
+ */
+function stampManualTracker(mes) {
+	mes.trackerSwipeId = mes.swipe_id ?? 0;
+	delete mes.trackerDirty;
 }
 
 /**

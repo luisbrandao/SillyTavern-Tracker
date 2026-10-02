@@ -4,10 +4,11 @@ import { loadMovingUIState } from "../../../../../../scripts/power-user.js";
 import { extensionSettings } from "../../index.js";
 import { error, getPreviousNonSystemMessageIndex, getNextNonSystemMessageIndex, getLastNonSystemMessageIndex, debug } from "../../lib/utils.js";
 import { generateTracker } from "../generation.js";
-import { FIELD_INCLUDE_OPTIONS, getTracker, OUTPUT_FORMATS, saveTracker } from "../trackerDataHandler.js";
+import { FIELD_INCLUDE_OPTIONS, getTracker, OUTPUT_FORMATS, saveTracker, saveTrackerRaw } from "../trackerDataHandler.js";
+import { jsonToYAML, yamlToJSON } from "../../lib/ymlParser.js";
 import { TrackerContentRenderer } from './components/trackerContentRenderer.js';
 import { removeTrackerFromMessage } from "../tracker.js";
-import { toggleExtension } from "../settings/settings.js";
+import { toggleExtension, trackerFormat } from "../settings/settings.js";
 import { callGenericPopup, POPUP_TYPE } from "../../../../../popup.js";
 
 export class TrackerInterface {
@@ -21,7 +22,7 @@ export class TrackerInterface {
         this.container = null;
         this.tracker = null;
         this.mesId = null;
-        this.mode = 'view'; // 'view' or 'edit'
+        this.mode = 'view'; // 'view', 'edit' or 'raw'
         this.onSave = null; // Callback function when tracker is updated
     }
 
@@ -67,6 +68,7 @@ export class TrackerInterface {
         const editorFooter = `<div id="trackerInterfaceFooter">
             <button id="trackerInterfaceViewButton" class="menu_button menu_button_default interactable" tabindex="0">View</button>
             <button id="trackerInterfaceEditButton" class="menu_button menu_button_default interactable" tabindex="0">Edit</button>
+            <button id="trackerInterfaceRawButton" class="menu_button menu_button_default interactable" tabindex="0" title="Edit the tracker as raw text">Raw</button>
             <button id="trackerInterfaceRegenerateTracker" class="menu_button menu_button_default interactable" tabindex="0">Regenerate</button>
             <select id="trackerInterfaceRegenOptions" class="tracker-regen-options">
                 <option value="no-static">No Static Fields</option>
@@ -102,6 +104,7 @@ export class TrackerInterface {
         this.contentArea = newElement.find('#trackerInterfaceContents');
         this.viewButton = newElement.find('#trackerInterfaceViewButton');
         this.editButton = newElement.find('#trackerInterfaceEditButton');
+        this.rawButton = newElement.find('#trackerInterfaceRawButton');
         this.regenerateButton = newElement.find('#trackerInterfaceRegenerateTracker');
         this.regenOptions = newElement.find('#trackerInterfaceRegenOptions');
         this.deleteButton = newElement.find('#trackerInterfaceDeleteButton');
@@ -109,6 +112,7 @@ export class TrackerInterface {
         // Event handlers for buttons
         this.viewButton.on('click', () => this.switchMode('view'));
         this.editButton.on('click', () => this.switchMode('edit'));
+        this.rawButton.on('click', () => this.switchMode('raw'));
         this.regenerateButton.on('click', () => this.regenerateTracker());
         this.deleteButton.on('click', () => this.removeTracker());
 
@@ -204,22 +208,70 @@ export class TrackerInterface {
                 }
             });
             this.contentArea.append(contentElement);
+        } else if (mode === 'raw') {
+            this.contentArea.append(this.renderRawEditor());
         }
     }
 
     /**
-     * Switches between 'view' and 'edit' modes.
-     * @param {string} mode - The mode to switch to ('view' or 'edit').
+     * Serializes a tracker in the configured format (JSON or YAML) for the raw editor.
+     * @param {object} tracker
+     * @returns {string}
+     */
+    serializeRaw(tracker) {
+        return extensionSettings.trackerFormat === trackerFormat.YAML
+            ? jsonToYAML(tracker)
+            : JSON.stringify(tracker, null, 2);
+    }
+
+    /**
+     * Parses raw editor text in the configured format. Throws an Error with a readable message on
+     * failure (shown under the editor by the renderer).
+     * @param {string} text
+     * @returns {object}
+     */
+    parseRaw(text) {
+        const trimmed = String(text ?? "").trim();
+        if (!trimmed) throw new Error("The editor is empty.");
+        const parsed = extensionSettings.trackerFormat === trackerFormat.YAML ? yamlToJSON(trimmed) : JSON.parse(trimmed);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+            throw new Error("The tracker must be a single object with named fields.");
+        }
+        return parsed;
+    }
+
+    /**
+     * Builds the raw editor for the current tracker. Apply stores the document as typed (no merge with
+     * the previous tracker; see saveTrackerRaw), so removed fields stay removed.
+     * @returns {HTMLElement}
+     */
+    renderRawEditor() {
+        const format = extensionSettings.trackerFormat === trackerFormat.YAML ? "YAML" : "JSON";
+        return this.renderer.renderRawEditor({
+            text: this.serializeRaw(this.tracker),
+            format,
+            onFormat: (text) => this.serializeRaw(this.parseRaw(text)),
+            onApply: async (text) => {
+                const parsed = this.parseRaw(text);
+                const targetMesId = Number.isInteger(this.mesId) && this.mesId >= 0 && chat[this.mesId] ? this.mesId : null;
+                if (targetMesId === null) throw new Error("No chat message is associated with this tracker yet. Send or select a message first.");
+                this.tracker = saveTrackerRaw(parsed, extensionSettings.trackerDef, targetMesId);
+                toastr.success("Tracker saved.");
+                return this.serializeRaw(this.tracker);
+            },
+            onCancel: () => this.switchMode('view'),
+        });
+    }
+
+    /**
+     * Switches between 'view', 'edit' and 'raw' modes. The button for the active mode is hidden.
+     * @param {string} mode - The mode to switch to.
      */
     switchMode(mode) {
         this.mode = mode;
-        if (mode === 'view') {
-            this.viewButton.hide();
-            this.editButton.show();
-        } else if (mode === 'edit') {
-            this.viewButton.show();
-            this.editButton.hide();
-        }
+        this.viewButton.toggle(mode !== 'view');
+        this.editButton.toggle(mode !== 'edit');
+        this.rawButton.toggle(mode !== 'raw');
         this.refreshContent(mode);
     }
 
@@ -315,6 +367,7 @@ export class TrackerInterface {
     disableControls(disable) {
         this.viewButton.prop('disabled', disable);
         this.editButton.prop('disabled', disable);
+        this.rawButton.prop('disabled', disable);
         this.regenerateButton.prop('disabled', disable);
         this.regenOptions.prop('disabled', disable);
         this.deleteButton.prop('disabled', disable);

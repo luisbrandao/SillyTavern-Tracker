@@ -489,3 +489,39 @@ label[for="tracker_enhanced_reset_presets"] {
 		font-weight: 500;
 	}
 }
+
+/* Raw editor tab of the tracker interface */
+.tracker-raw-container {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	text-align: start;
+}
+
+.tracker-raw-hint {
+	font-size: 0.85em;
+	opacity: 0.8;
+}
+
+.tracker-raw-textarea {
+	width: 100%;
+	min-height: 320px;
+	resize: vertical;
+	font-family: var(--monoFontFamily, monospace);
+	font-size: 0.9em;
+	white-space: pre;
+	overflow: auto;
+	tab-size: 2;
+}
+
+.tracker-raw-error {
+	color: #ff6b6b;
+	white-space: pre-wrap;
+	font-size: 0.9em;
+}
+
+.tracker-raw-toolbar {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+}

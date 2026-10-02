@@ -4,6 +4,10 @@ A tracker extension for SillyTavern that monitors character and scene state acro
 
 ## Changelog
 
+### 02-10-2026 (2.1.0)
+- **Raw tab in the Tracker Interface**: edit the whole tracker as text (JSON or YAML, following the Tracker Format setting) with Copy, Format, Apply (Ctrl+Enter) and Cancel. Apply stores the document exactly as typed after schema normalization, so removed fields stay removed and unknown keys are kept under `_extraFields`; parse errors are shown under the editor.
+- Manual saves from the interface (structured or raw) now mark the tracker as matching the swipe on screen, so the lazy stale check no longer regenerates over a hand edit made after switching swipes.
+
 ### 24-09-2026 (2.0.0)
 - **Tracker agent requests are now structured chat messages** instead of one flat user message: `system` = the agent's rules, `user` = context (characters, world info, examples, recent messages up to the one before the analysed message), `assistant` = the current tracker as the agent's own previous output, `user` = the analysed message plus the request. The default templates lost their hard-coded Llama 3 tokens and HTML comment markers; saved templates equal to an old default are upgraded automatically, customised ones keep working (moved macros render empty, legacy tokens are stripped at render time). New request macro `{{latestMessage}}`. Text completion profiles get the same messages rendered through the profile's instruct template.
 - **Inline generation mode removed.** It made the main model prepend a `<tracker>` block to every reply, which contradicts the independent-agent design and produced pre-state trackers. Settings and presets using it are moved to Single-Stage; the `Default-Inline` preset is dropped.
@@ -42,6 +46,7 @@ The window lets you:
 - **Enable/Disable** the whole extension globally via the toggle in the header.
 - **View** the tracker for the selected message.
 - **Edit** the tracker fields inline.
+- **Raw** edit: the whole tracker as JSON/YAML text, for cut, paste and bulk changes.
 - **Regenerate** the tracker (with a dropdown to choose *No Static Fields*, *All Fields*, or *Static Only*).
 - **Delete** the tracker from the message.
 

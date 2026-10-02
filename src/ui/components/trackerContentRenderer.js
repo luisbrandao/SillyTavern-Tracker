@@ -151,6 +151,100 @@ export class TrackerContentRenderer {
 	}
 
 	/**
+	 * Raw text editor for the whole tracker (JSON or YAML, per the configured format): cut, paste and
+	 * edit the serialized document directly. Parsing and saving are delegated to the callbacks, which
+	 * throw an Error with a readable message on failure; that message is shown under the editor.
+	 * @param {object} opts
+	 * @param {string} opts.text - Serialized tracker to start from.
+	 * @param {string} opts.format - "JSON" or "YAML", for the hint only.
+	 * @param {(text: string) => Promise<string>|string} opts.onApply - Parses and saves; returns the normalized text.
+	 * @param {(text: string) => string} [opts.onFormat] - Re-serializes the text (pretty print); returns the new text.
+	 * @param {() => void} [opts.onCancel] - Leaves the editor without saving.
+	 * @returns {HTMLElement} - The root element containing the raw editor.
+	 */
+	renderRawEditor({ text, format, onApply, onFormat, onCancel }) {
+		const root = document.createElement("div");
+		root.className = "tracker-raw-container";
+
+		const hint = document.createElement("div");
+		hint.className = "tracker-raw-hint";
+		hint.textContent = `Raw ${format}. Edit freely; Apply parses and stores the whole document as-is (Ctrl+Enter). Unknown fields are kept under _extraFields.`;
+
+		const textarea = document.createElement("textarea");
+		textarea.className = "tracker-raw-textarea text_pole";
+		textarea.spellcheck = false;
+		textarea.value = text ?? "";
+
+		const errorBox = document.createElement("div");
+		errorBox.className = "tracker-raw-error";
+		errorBox.style.display = "none";
+		const showError = (e) => {
+			errorBox.textContent = e?.message || String(e);
+			errorBox.style.display = "";
+		};
+		const clearError = () => {
+			errorBox.textContent = "";
+			errorBox.style.display = "none";
+		};
+
+		const toolbar = document.createElement("div");
+		toolbar.className = "tracker-raw-toolbar";
+		const addButton = (label, title, handler) => {
+			const button = document.createElement("button");
+			button.className = "menu_button menu_button_default interactable";
+			button.tabIndex = 0;
+			button.textContent = label;
+			button.title = title;
+			button.addEventListener("click", handler);
+			toolbar.appendChild(button);
+			return button;
+		};
+
+		addButton("Copy", "Copy the editor contents to the clipboard", async () => {
+			try {
+				await navigator.clipboard.writeText(textarea.value);
+				toastr.info("Tracker copied to the clipboard.");
+			} catch {
+				textarea.select();
+				document.execCommand("copy");
+			}
+		});
+		if (onFormat) {
+			addButton("Format", "Re-indent the document", () => {
+				try {
+					textarea.value = onFormat(textarea.value);
+					clearError();
+				} catch (e) {
+					showError(e);
+				}
+			});
+		}
+		const applyButton = addButton("Apply", "Parse and save (Ctrl+Enter)", async () => {
+			applyButton.disabled = true;
+			try {
+				const normalized = await onApply(textarea.value);
+				if (typeof normalized === "string") textarea.value = normalized;
+				clearError();
+			} catch (e) {
+				showError(e);
+			} finally {
+				applyButton.disabled = false;
+			}
+		});
+		if (onCancel) addButton("Cancel", "Back to the view without saving", () => onCancel());
+
+		textarea.addEventListener("keydown", (ev) => {
+			if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") {
+				ev.preventDefault();
+				applyButton.click();
+			}
+		});
+
+		root.append(hint, textarea, errorBox, toolbar);
+		return root;
+	}
+
+	/**
 	 * Generates an editable representation of the tracker fields in an inline format.
 	 * @param {object} tracker - The tracker data object.
 	 * @param {function} onUpdate - Callback function to pass the updated tracker object.
