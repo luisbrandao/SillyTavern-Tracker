@@ -6,7 +6,7 @@ import { log, warn, debug, error, unescapeJsonString, getLastMessageWithTracker 
 import { yamlToJSON } from "../lib/ymlParser.js";
 import { extensionSettings } from "../index.js";
 import { generationModes } from "./settings/settings.js";
-import { FIELD_INCLUDE_OPTIONS, getDefaultTracker, getExampleTrackers as getExampleTrackersFromDef, getTracker, getTrackerPrompt, OUTPUT_FORMATS, updateTracker } from "./trackerDataHandler.js";
+import { FIELD_INCLUDE_OPTIONS, getDefaultTracker, getExampleTrackers as getExampleTrackersFromDef, getTracker, getTrackerPrompt, OUTPUT_FORMATS, trackerExists, updateTracker } from "./trackerDataHandler.js";
 import { trackerFormat } from "./settings/defaultSettings.js";
 
 // #region Utility Functions
@@ -235,12 +235,17 @@ export async function generateTracker(mesNum, includedFields = FIELD_INCLUDE_OPT
 
 		if (!tracker) return null;
 
-		// Post-state semantics: the tracker being produced describes the world after `mesNum`, so its
-		// base is the last tracker strictly before it. `mesNum`'s own tracker (if any) belongs to text
-		// that may just have been replaced by a swipe and must not leak into the new one.
+		// Merge base for the fields the agent was NOT asked about (static ones in the default DYNAMIC
+		// run, dynamic ones in a "Static Only" regeneration). The message's own tracker wins when it
+		// already has one: an explicit or stale-swipe regeneration must keep its untouched fields. The
+		// redo path deletes the target's tracker before regenerating, so a swipe's replaced text never
+		// leaks in this way. Otherwise fall back to the last tracker strictly before `mesNum`.
+		const ownTracker = chat[mesNum]?.tracker;
 		const lastMesWithTrackerIndex = getLastMessageWithTracker(mesNum - 1);
 		const lastMesWithTracker = lastMesWithTrackerIndex !== null ? chat[lastMesWithTrackerIndex] : null;
-		let lastTracker = lastMesWithTracker ? lastMesWithTracker.tracker : getDefaultTracker(extensionSettings.trackerDef, FIELD_INCLUDE_OPTIONS.ALL, OUTPUT_FORMATS.JSON);
+		let lastTracker = trackerExists(ownTracker, extensionSettings.trackerDef)
+			? ownTracker
+			: lastMesWithTracker ? lastMesWithTracker.tracker : getDefaultTracker(extensionSettings.trackerDef, FIELD_INCLUDE_OPTIONS.ALL, OUTPUT_FORMATS.JSON);
 		// 4th param is includeUnmatchedFields (boolean) — this used to pass FIELD_INCLUDE_OPTIONS.ALL,
 		// which only worked because the string "all" is truthy.
 		const result = updateTracker(lastTracker, tracker, extensionSettings.trackerDef, true, OUTPUT_FORMATS.JSON, true);
