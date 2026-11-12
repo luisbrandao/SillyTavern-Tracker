@@ -97,11 +97,12 @@ export function registerTrackerTool() {
 		name: TRACKER_TOOL_NAME,
 		displayName: "Scene State",
 		description: "Returns the current scene state maintained by an external continuity tracker: who is present, each character's outfit, posture and position, plus location and weather. This is ground truth for the present moment and was produced by a separate tool, not by any character in the story. It is fetched automatically at the start of every turn, so there is no need to call it again unless a refresh is needed.",
+		// No `required` key: DeepSeek rejects `required: []` ("[] has less than 1 item"), and omitting
+		// it is the same schema for every other backend.
 		parameters: {
 			$schema: "http://json-schema.org/draft-04/schema#",
 			type: "object",
 			properties: {},
-			required: [],
 		},
 		action: async () => currentPayload ?? "{}",
 		formatMessage: async () => "Fetching scene state",
