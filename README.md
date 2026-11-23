@@ -4,6 +4,9 @@ A tracker extension for SillyTavern that monitors character and scene state acro
 
 ## Changelog
 
+### 23-11-2026 (2.1.3)
+- Fixed: a previous tracker kept being sent to the model when no tracker applied any more. With tool-call injection on, switching to a chat that had no tracker yet (a new chat, for instance) sent the last tracker of the previous chat as the `get_scene_state` result until the new chat got its first tracker. In both injection modes the same happened after deleting messages back to before the first tracker, and after disabling the extension. Clearing the injection failed on an empty tracker; it also aborted the chat-changed handler, so an open Tracker Interface did not refresh when switching chats. Thanks to Keroborus for the report and diagnosis.
+
 ### 02-10-2026 (2.1.0)
 - **Raw tab in the Tracker Interface**: edit the whole tracker as text (JSON or YAML, following the Tracker Format setting) with Copy, Format, Apply (Ctrl+Enter) and Cancel. Apply stores the document exactly as typed after schema normalization, so removed fields stay removed and unknown keys are kept under `_extraFields`; parse errors are shown under the editor.
 - Manual saves from the interface (structured or raw) now mark the tracker as matching the swipe on screen, so the lazy stale check no longer regenerates over a hand edit made after switching swipes.

@@ -204,7 +204,20 @@ export function trackerExists(trackerInput, backendObject) {
 	if(typeof trackerInput === "undefined" || trackerInput === null) return false;
 
 	// Convert YAML string to JSON if necessary
-	let tracker = typeof trackerInput === "string" ? yamlToJSON(trackerInput) : trackerInput;
+	let tracker = trackerInput;
+	if (typeof trackerInput === "string") {
+		// "" is how callers say "no tracker" (clearInjects(), a chat with nothing to inject yet).
+		// yamlToJSON() throws on it (yaml.parse("") is null) and on any other text that is not a
+		// mapping. This is a predicate, so text that is not a tracker is just "no": throwing here
+		// aborted injectTracker() before it cleared the previous injection.
+		if (trackerInput.trim() === "") return false;
+		try {
+			tracker = yamlToJSON(trackerInput);
+		} catch (e) {
+			debug("trackerExists: input is not a parseable tracker", e?.message);
+			return false;
+		}
+	}
 
 	// Get the default tracker structure
 	let defaultTracker = getDefaultTracker(backendObject, FIELD_INCLUDE_OPTIONS.ALL, OUTPUT_FORMATS.JSON);

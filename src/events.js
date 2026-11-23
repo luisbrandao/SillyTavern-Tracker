@@ -32,7 +32,9 @@ async function onChatChanged(args) {
  * @param {boolean} dryRun - Whether it's a dry run.
  */
 async function onGenerateAfterCommands(type, options, dryRun) {
-	if(!extensionSettings.enabled) await clearInjects();
+	// Disabled, or an emptied chat (every message deleted): no tracker applies, and the skip below
+	// never reaches injectTracker(), so drop whatever an earlier turn injected.
+	if(!extensionSettings.enabled || chat.length == 0) await clearInjects();
 	const enabled = await isEnabled();
 	const allowedTypes = ["normal", "continue", "swipe", "regenerate", "impersonate", "group_chat"];
 

@@ -147,14 +147,23 @@ async function injectTracker(tracker = "", position = 0) {
 	let trackerBlock = "";
 	let trackerText = "";
 	const role = getTrackerInjectionRole();
-	if(trackerExists(tracker, extensionSettings.trackerDef) && tracker != "") {
-		// Clean to a JSON object (strips defaults), then serialize in the user's configured format.
-		const cleaned = cleanTracker(tracker, extensionSettings.trackerDef, OUTPUT_FORMATS.JSON);
-		if(cleaned && Object.keys(cleaned).length) {
-			trackerText = serializeTracker(cleaned);
-			debug("Injecting tracker:", { tracker: trackerText, position, format: extensionSettings.trackerFormat, role: extensionSettings.trackerInjectionRole, toolMode: isToolInjectionActive() });
-			trackerBlock = `<tracker>\n${trackerText}\n</tracker>`;
+	try {
+		if(tracker && trackerExists(tracker, extensionSettings.trackerDef)) {
+			// Clean to a JSON object (strips defaults), then serialize in the user's configured format.
+			const cleaned = cleanTracker(tracker, extensionSettings.trackerDef, OUTPUT_FORMATS.JSON);
+			if(cleaned && Object.keys(cleaned).length) {
+				trackerText = serializeTracker(cleaned);
+				debug("Injecting tracker:", { tracker: trackerText, position, format: extensionSettings.trackerFormat, role: extensionSettings.trackerInjectionRole, toolMode: isToolInjectionActive() });
+				trackerBlock = `<tracker>\n${trackerText}\n</tracker>`;
+			}
 		}
+	} catch (e) {
+		// Whatever went wrong reading the tracker, carry on with nothing to inject: the tool payload
+		// and the extension prompt below must still be overwritten, or the previous injection (possibly
+		// another chat's tracker) keeps going out with every reply.
+		trackerBlock = "";
+		trackerText = "";
+		warn("Tracker to inject could not be read; injecting nothing", e);
 	}
 	// Experimental tool mode (chat completion only): the tracker travels as a tool-call result appended
 	// in onChatCompletionPromptReady() (src/toolInjection.js). Keep the text injection empty so it
@@ -220,6 +229,8 @@ async function handleStagedGeneration(type, options, dryRun) {
 
 	const mesId = getLastNonSystemMessageIndex();
 	if (mesId === -1) {
+		// No message a tracker could describe: make sure an earlier injection does not linger.
+		await injectTracker("", 0);
 		if (manageStopButton) restoreSendButtons();
 		return;
 	}
