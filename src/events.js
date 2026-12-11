@@ -7,6 +7,7 @@ import { releaseGeneration } from "../lib/interconnection.js";
 import { FIELD_INCLUDE_OPTIONS, getTracker, OUTPUT_FORMATS, saveTracker } from "./trackerDataHandler.js";
 import { TrackerInterface } from "./ui/trackerInterface.js";
 import { extensionSettings } from "../index.js";
+import { beginTrackerPhase, endTrackerPhase, resetStopRequest } from "./stopControl.js";
 
 /**
  * Event handler for when the chat changes.
@@ -32,6 +33,8 @@ async function onChatChanged(args) {
  * @param {boolean} dryRun - Whether it's a dry run.
  */
 async function onGenerateAfterCommands(type, options, dryRun) {
+	// A stop pressed during an earlier generation must not cancel this one.
+	if (!dryRun) resetStopRequest();
 	// Disabled, or an emptied chat (every message deleted): no tracker applies, and the skip below
 	// never reaches injectTracker(), so drop whatever an earlier turn injected.
 	if(!extensionSettings.enabled || chat.length == 0) await clearInjects();
@@ -52,9 +55,13 @@ async function onGenerateAfterCommands(type, options, dryRun) {
 
 	if(type == "normal") type = undefined;
 	log("GENERATION_AFTER_COMMANDS ", [type, options, dryRun]);
+	// From here until the handler returns, a stop click cancels the tracker requests and leaves a
+	// pending stop that the generate interceptor uses to cancel the main generation as well.
+	beginTrackerPhase();
 	try {
 		await prepareMessageGeneration(type, options, dryRun);
 	} finally {
+		endTrackerPhase();
 		releaseGeneration();
 	}
 }

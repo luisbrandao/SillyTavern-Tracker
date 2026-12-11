@@ -8,6 +8,7 @@ import { extensionSettings } from "../index.js";
 import { generationModes } from "./settings/settings.js";
 import { FIELD_INCLUDE_OPTIONS, getDefaultTracker, getExampleTrackers as getExampleTrackersFromDef, getTracker, getTrackerPrompt, OUTPUT_FORMATS, trackerExists, updateTracker } from "./trackerDataHandler.js";
 import { trackerFormat } from "./settings/defaultSettings.js";
+import { createTrackerAbortController, releaseTrackerAbortController } from "./stopControl.js";
 
 // #region Utility Functions
 
@@ -97,9 +98,10 @@ function conditionalSection(template, sectionName, condition, content) {
  *   message) or a structured list of chat messages. ST's ConnectionManagerRequestService passes the list
  *   through for chat completion and renders it with the profile's instruct template for text completion.
  * @param {number|null} maxTokens - Maximum tokens to generate.
+ * @param {AbortSignal|null} signal - Aborted when the user presses stop; the request is cancelled and the call rejects.
  * @returns {Promise<string>} The generated response.
  */
-async function sendIndependentGenerationRequest(prompt, maxTokens = null) {
+async function sendIndependentGenerationRequest(prompt, maxTokens = null, signal = null) {
 	// "current" means "use the connection profile's own preset". Any other value is a specific
 	// completion preset the user picked in the extension's "Dedicated Completion Preset" dropdown.
 	const usePreset = extensionSettings.selectedCompletionPreset && extensionSettings.selectedCompletionPreset !== "current";
@@ -110,6 +112,7 @@ async function sendIndependentGenerationRequest(prompt, maxTokens = null) {
 	let originalPreset;
 
 	try {
+		signal?.throwIfAborted();
 		log(`[Tracker Enhanced] 🚀 sendIndependentGenerationRequest called`);
 		
 		const ctx = getContext();
@@ -181,8 +184,11 @@ async function sendIndependentGenerationRequest(prompt, maxTokens = null) {
 			{
 				extractData: true,
 				includePreset: true,
+				signal,
 			}
 		);
+		// In case the service swallowed the abort and returned a partial or empty result.
+		signal?.throwIfAborted();
 		
 		log(`[Tracker Enhanced] 📥 Raw response from ConnectionManagerRequestService:`, response);
 		log(`[Tracker Enhanced] ✅ Independent connection request successful. Response length: ${response?.content?.length || 0} characters`);
@@ -195,6 +201,8 @@ async function sendIndependentGenerationRequest(prompt, maxTokens = null) {
 		return response.content;
 		
 	} catch (err) {
+		// Stop button: not a failure, nothing to report.
+		if (signal?.aborted) throw err;
 		error(`[Tracker Enhanced] ❌ Failed to send independent generation request:`, err);
 		error(`[Tracker Enhanced] ❌ Error details:`, err.message);
 		error(`[Tracker Enhanced] ❌ Stack trace:`, err.stack);
@@ -222,15 +230,20 @@ export async function generateTracker(mesNum, includedFields = FIELD_INCLUDE_OPT
 	log(`[Tracker Enhanced] 🚀 Starting tracker generation for message ${mesNum} using INDEPENDENT connection`);
 	debug(`[Tracker Enhanced] Selected profile: ${extensionSettings.selectedProfile}, Selected preset: ${extensionSettings.selectedCompletionPreset}`);
 
+	// Aborted by the stop button through GENERATION_STOPPED (src/stopControl.js).
+	const controller = createTrackerAbortController();
+	const signal = controller.signal;
+
 	try {
+		signal.throwIfAborted();
 		let tracker;
 
 		if (extensionSettings.generationMode == generationModes.TWO_STAGE) {
 			log(`[Tracker Enhanced] Using TWO-STAGE generation mode with independent connection`);
-			tracker = await generateTwoStageTracker(mesNum, includedFields);
+			tracker = await generateTwoStageTracker(mesNum, includedFields, signal);
 		} else {
 			log(`[Tracker Enhanced] Using SINGLE-STAGE generation mode with independent connection`);
-			tracker = await generateSingleStageTracker(mesNum, includedFields);
+			tracker = await generateSingleStageTracker(mesNum, includedFields, null, signal);
 		}
 
 		if (!tracker) return null;
@@ -253,9 +266,15 @@ export async function generateTracker(mesNum, includedFields = FIELD_INCLUDE_OPT
 		log(`[Tracker Enhanced] ✅ Tracker generation completed successfully using independent connection`);
 		return result;
 	} catch (e) {
+		if (signal.aborted) {
+			log("Tracker generation cancelled by the stop button", { mesNum });
+			return null;
+		}
 		error(`[Tracker Enhanced] ❌ Failed to generate tracker using independent connection:`, e);
 		toastr.error("Failed to generate tracker. Make sure your selected connection profile and completion preset are valid and working");
 		return null;
+	} finally {
+		releaseTrackerAbortController(controller);
 	}
 }
 
@@ -264,8 +283,9 @@ export async function generateTracker(mesNum, includedFields = FIELD_INCLUDE_OPT
  * @param {number} mesNum - The message the tracker is generated for (post-state).
  * @param {string} includedFields
  * @param {string|null} firstStageMessage - Two-stage only: the changes list from stage one.
+ * @param {AbortSignal|null} signal
  */
-async function generateSingleStageTracker(mesNum, includedFields, firstStageMessage = null) {
+async function generateSingleStageTracker(mesNum, includedFields, firstStageMessage = null, signal = null) {
 	const messages = await buildTrackerAgentMessages({
 		mesNum,
 		includedFields,
@@ -278,7 +298,7 @@ async function generateSingleStageTracker(mesNum, includedFields, firstStageMess
 	const responseLength = extensionSettings.responseLength > 0 ? extensionSettings.responseLength : null;
 
 	log("Generating tracker with messages:", { messages, responseLength, mesNum });
-	const tracker = await sendGenerateTrackerRequest(messages, responseLength);
+	const tracker = await sendGenerateTrackerRequest(messages, responseLength, signal);
 	log(`[Tracker Enhanced] 🎯 SINGLE-STAGE: sendGenerateTrackerRequest returned:`, tracker);
 	return tracker;
 }
@@ -289,8 +309,9 @@ async function generateSingleStageTracker(mesNum, includedFields, firstStageMess
  * with that list as {{firstStageMessage}}, applying only the listed changes.
  * @param {number} mesNum
  * @param {string} includedFields
+ * @param {AbortSignal|null} signal
  */
-async function generateTwoStageTracker(mesNum, includedFields) {
+async function generateTwoStageTracker(mesNum, includedFields, signal = null) {
 	const responseLength = extensionSettings.responseLength > 0 ? extensionSettings.responseLength : null;
 
 	log(`[Tracker Enhanced] 📝 Stage 1/2: Message summarization using independent connection`);
@@ -302,11 +323,11 @@ async function generateTwoStageTracker(mesNum, includedFields) {
 		requestTemplate: extensionSettings.messageSummarizationRequestPrompt,
 		recentMessagesTemplate: extensionSettings.messageSummarizationRecentMessagesTemplate,
 	});
-	const message = await sendIndependentGenerationRequest(stageOne, responseLength);
+	const message = await sendIndependentGenerationRequest(stageOne, responseLength, signal);
 	debug("Message Summarized:", { message });
 
 	log(`[Tracker Enhanced] 🎯 Stage 2/2: Tracker generation using independent connection`);
-	return await generateSingleStageTracker(mesNum, includedFields, message);
+	return await generateSingleStageTracker(mesNum, includedFields, message, signal);
 }
 
 /**
@@ -333,14 +354,17 @@ function parseTrackerResponse(text) {
  * Sends the structured tracker-agent request and parses the tracker from the reply.
  * @param {Array<{role: string, content: string}>} messages
  * @param {number|null} responseLength
+ * @param {AbortSignal|null} signal
  */
-async function sendGenerateTrackerRequest(messages, responseLength) {
+async function sendGenerateTrackerRequest(messages, responseLength, signal = null) {
 	log(`[Tracker Enhanced] 📤 Sending tracker generation request via independent connection`);
 	try {
-		const text = await sendIndependentGenerationRequest(messages, responseLength);
+		const text = await sendIndependentGenerationRequest(messages, responseLength, signal);
 		log("Generated tracker:", { tracker: text });
 		return parseTrackerResponse(text);
 	} catch (err) {
+		// Stop button: do not retry the cancelled request on the main connection.
+		if (signal?.aborted) throw err;
 		error(`[Tracker Enhanced] ❌ sendIndependentGenerationRequest failed, falling back to generateRaw:`, err);
 		// Fallback to the main connection. generateRaw takes a flat prompt, so the turns are joined.
 		const flat = messages.map((m) => m.content).join("\n\n");

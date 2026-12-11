@@ -4,6 +4,9 @@ A tracker extension for SillyTavern that monitors character and scene state acro
 
 ## Changelog
 
+### 11-12-2026 (2.1.4)
+- Fixed: the stop button now works while the tracker is being generated. Pressing it right after sending used to hide the button and nothing else: the tracker request ran to the end and the reply was requested afterwards anyway (always with streaming on). Now it cancels the tracker request, any tracker request queued behind it, and the reply. Your message stays in the chat without a tracker.
+
 ### 23-11-2026 (2.1.3)
 - Fixed: a previous tracker kept being sent to the model when no tracker applied any more. With tool-call injection on, switching to a chat that had no tracker yet (a new chat, for instance) sent the last tracker of the previous chat as the `get_scene_state` result until the new chat got its first tracker. In both injection modes the same happened after deleting messages back to before the first tracker, and after disabling the extension. Clearing the injection failed on an empty tracker; it also aborted the chat-changed handler, so an open Tracker Interface did not refresh when switching chats. Thanks to Keroborus for the report and diagnosis.
 

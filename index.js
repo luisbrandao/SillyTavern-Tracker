@@ -15,6 +15,7 @@ import { TrackerPreviewManager } from "./src/ui/trackerPreviewManager.js";
 import { generateTrackerCommand, getTrackerCommand, removeTrackerFromMessageCommand, saveTrackerToMessageCommand, stateTrackerCommand, trackerOverrideCommand } from "./src/commands.js";
 import { FIELD_INCLUDE_OPTIONS } from "./src/trackerDataHandler.js";
 import { onChatCompletionPromptReady, registerTrackerTool } from "./src/toolInjection.js";
+import { consumeStopRequest, onGenerationStopped } from "./src/stopControl.js";
 
 export const extensionName = "tracker-enhanced";
 // Derive the folder path from this module's own location so the extension works no matter what
@@ -42,6 +43,17 @@ eventSource.on(event_types.MESSAGE_EDITED, eventHandlers.onMessageEdited);
 // completion prompt is fully built (see src/toolInjection.js). No-op unless the setting is on.
 eventSource.on(event_types.CHAT_COMPLETION_PROMPT_READY, onChatCompletionPromptReady);
 registerTrackerTool();
+
+// Stop button. Core emits GENERATION_STOPPED on every click; that aborts the tracker requests in flight.
+// If it happened while the tracker was working ahead of the reply, core has nothing of its own to stop
+// yet (with streaming the main request later gets a fresh abort controller), so the interceptor below,
+// named in manifest.json as `generate_interceptor`, cancels the main generation before its prompt is built.
+eventSource.on(event_types.GENERATION_STOPPED, onGenerationStopped);
+globalThis.trackerEnhancedGenerateInterceptor = async function (_chat, _contextSize, abort, type) {
+	if (!consumeStopRequest()) return;
+	console.log(`[${extensionName}]`, "Stop was pressed during tracker generation; cancelling the main generation", { type });
+	abort(true);
+};
 
 
 SlashCommandParser.addCommandObject(SlashCommand.fromProps({

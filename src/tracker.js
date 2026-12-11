@@ -10,6 +10,7 @@ import { FIELD_INCLUDE_OPTIONS, getDefaultTracker, OUTPUT_FORMATS, getTracker as
 import { TrackerEditorModal } from "./ui/trackerEditorModal.js";
 import { TrackerPreviewManager } from "./ui/trackerPreviewManager.js";
 import { isToolInjectionActive, setToolInjectionPayload } from "./toolInjection.js";
+import { beginTrackerPhase, endTrackerPhase, isStopRequested } from "./stopControl.js";
 
 // Constants
 const ACTION_TYPES = {
@@ -338,6 +339,8 @@ async function sendUserMessage(type, options, dryRun) {
 export async function addTrackerToMessage(mesId) {
 	const manageStopButton = $("#mes_stop").css("display") === "none";
 	if (manageStopButton) deactivateSendButtons();
+	// The stop button cancels the request below, and any second one queued behind it (stale base).
+	beginTrackerPhase();
 	try {
 		if(isSystemMessage(mesId)) return;
 
@@ -358,11 +361,13 @@ export async function addTrackerToMessage(mesId) {
 			log("Generating post-state tracker for rendered message", { mesId });
 			const tracker = await generateTracker(mesId);
 			if (tracker) await saveTrackerOnMessage(mesId, tracker);
+			else if (isStopRequested()) log("Tracker generation stopped by the user; message left without a tracker", { mesId });
 			else warn("Tracker generation returned nothing; message left without a tracker", { mesId });
 		}
 	} catch (e) {
 		error("Failed to add tracker to message:", { mesId, e });
 	} finally {
+		endTrackerPhase();
 		if (manageStopButton) restoreSendButtons();
 	}
 }
